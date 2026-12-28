@@ -213,6 +213,63 @@ ZNE = {
     "measured_coverage": {"simulator": 0.624, "hardware": 0.637, "runs": 3312, "multiplier_for_95_percent": 2.31},
 }
 
+# ZCC-Estimate-v0.3: the ceiling is as in v0.2, and the floor is worked out from the
+# Hamiltonian. These three were made by the service's own certificate code on
+# 27 Dec 2026, before v0.3 went live, so their ids are placeholders. The first is a
+# 4-spin chain solved whole; the second a 24-spin ring split into overlapping groups.
+NNQS_V03 = {
+    "cert_id": "0000000000000001",
+    "engine": "neural.cpu",
+    "method": "nnqs.vmc",
+    "evaluations": None,
+    "iterations": None,
+    "circuit_sha256": "73be5bfa4aba232e0402876baaeb68303dfbc08fd9ed60c68752c6eab3cfd2aa",
+    "hash_subject": "Hamiltonian",
+    "created_at": "2026-12-27T06:31:42+00:00",
+    "verify_url": "https://api.zksf.org/certify/0000000000000001",
+    "top_outcomes": [],
+    "expectation": None,
+    "protocol": "ZCC-Estimate-v0.3",
+    "certificate_type": "Simulation Accuracy",
+    "exact": False,
+    "ground_state_ceiling": -4.758048417458432,
+    "ground_state_floor": -4.758770490143632,
+    "floor_method": "exact_diagonalization",
+    "floor_is_conditional": False,
+    "energy_variance": 5.183229838170996e-06,
+    "energy": -4.758735564851616,
+    "energy_stderr": 0.00013742947863681505,
+    "certifiable": True,
+}
+
+NNQS_V03_GROUPS = {
+    **NNQS_V03,
+    "cert_id": "0000000000000002",
+    "circuit_sha256": "26d68af75106d5d6dffc15a276f6fd6331e9eb7a4aa180f9d97115fe4b425008",
+    "created_at": "2026-12-27T06:31:57+00:00",
+    "verify_url": "https://api.zksf.org/certify/0000000000000002",
+    "ground_state_ceiling": -26.128382961574005,
+    "ground_state_floor": -30.71508289840412,
+    "floor_method": "anderson",
+    "floor_groups": 24,
+    "floor_group_spins": 15,
+    "energy_variance": 0.3316226331546809,
+    "energy": -26.30631127453283,
+    "energy_stderr": 0.035585662591765266,
+}
+
+ZNE_V03 = {
+    **ZNE,
+    "cert_id": "0000000000000003",
+    "shots": 1024,
+    "circuit_sha256": "07fdc692e665e683cd473462c6444143466e5dda422710ff5fa246c8f75d866a",
+    "created_at": "2026-12-27T06:32:05+00:00",
+    "verify_url": "https://api.zksf.org/certify/0000000000000003",
+    "top_outcomes": [["10", 424], ["01", 230], ["00", 213], ["11", 157]],
+    "protocol": "ZCC-Estimate-v0.3",
+    "error_bound": 0.03638107,
+}
+
 # A circuit with two classical registers: the service writes its outcomes with
 # a space between the registers.
 TWO_REGISTERS = {
@@ -273,9 +330,10 @@ def tampered(base: dict, **changes) -> dict:
 
 @pytest.mark.parametrize(
     "rec",
-    [MPS, HARDWARE, PAULI, SCALING, SCALING_EXCLUDED, QEC, NNQS, ZNE, TWO_REGISTERS, PHOTONIC],
-    ids=["mps", "hardware", "pauli", "scaling", "scaling-excluded", "qec", "nnqs", "zne",
-         "two-registers", "photonic"],
+    [MPS, HARDWARE, PAULI, SCALING, SCALING_EXCLUDED, QEC, NNQS, NNQS_V03, NNQS_V03_GROUPS, ZNE, ZNE_V03,
+     TWO_REGISTERS, PHOTONIC],
+    ids=["mps", "hardware", "pauli", "scaling", "scaling-excluded", "qec", "nnqs", "nnqs-v03",
+         "nnqs-v03-groups", "zne", "zne-v03", "two-registers", "photonic"],
 )
 def test_valid_certificates_are_consistent(rec):
     assert verify(rec).ok, failed(rec)
@@ -288,10 +346,11 @@ def test_a_circuit_that_measured_no_bits_has_an_empty_outcome():
     assert verify(rec).ok, failed(rec)
 
 
-def test_zne_gets_the_estimate_checks_not_the_neural_ones():
-    """Both share ZCC-Estimate-v0.2. A ZNE record sent down the neural path would
+@pytest.mark.parametrize("zne", [ZNE, ZNE_V03], ids=["v0.2", "v0.3"])
+def test_zne_gets_the_estimate_checks_not_the_neural_ones(zne):
+    """Both share ZCC-Estimate. A ZNE record sent down the neural path would
     skip as "no bounds recorded" and never have its own claims checked."""
-    names = checked(ZNE)
+    names = checked(zne)
     assert "estimate does not claim to be certified" in names
     assert "uncertainty stated at one sigma" in names
     assert "energy bounds recomputed" not in names
@@ -309,6 +368,18 @@ def test_neural_record_from_before_bounds_were_written_is_skipped_not_failed():
 def test_temple_floor_is_accepted_below_the_widened_energy():
     below = NNQS["energy"] - 5.0 * NNQS["energy_stderr"]
     rec = tampered(NNQS, floor_method="temple", ground_state_floor=below - 1e-4)
+    assert verify(rec).ok, failed(rec)
+
+
+def test_v03_says_that_the_floor_itself_was_not_recomputed():
+    """The record does not carry the Hamiltonian. A report that only listed what
+    passed would let a reader think the floor had been worked out again."""
+    skipped = {c.name: c.detail for c in verify(NNQS_V03).checks if c.status == "skip"}
+    assert "Hamiltonian" in skipped["floor recomputed"]
+
+
+def test_v03_may_report_a_ceiling_with_no_floor():
+    rec = tampered(NNQS_V03, ground_state_floor=None, floor_method="none")
     assert verify(rec).ok, failed(rec)
 
 
@@ -506,18 +577,68 @@ def test_unknown_floor_method_is_rejected():
     assert "floor method" in failed(tampered(NNQS, floor_method="intuition"))
 
 
-# ------------------------------------------- zero-noise extrapolation (ZCC-Estimate-v0.2)
+# ---------------------------------------------- neural ground state (ZCC-Estimate-v0.3)
 
-def test_estimate_marked_certified_is_rejected():
-    assert "estimate does not claim to be certified" in failed(tampered(ZNE, certified=True))
-
-
-def test_estimate_uncertainty_not_at_one_sigma_is_rejected():
-    assert "uncertainty stated at one sigma" in failed(tampered(ZNE, sigma_level=2))
+def test_v03_ceiling_lowered_is_rejected():
+    assert "ceiling recomputed" in failed(tampered(NNQS_V03, ground_state_ceiling=NNQS_V03["energy"]))
 
 
-def test_negative_uncertainty_is_rejected():
-    assert "uncertainty is not negative" in failed(tampered(ZNE, error_bound=-0.05))
+def test_v03_floor_above_the_ceiling_is_rejected():
+    rec = tampered(NNQS_V03, ground_state_floor=NNQS_V03["ground_state_ceiling"] + 1e-6)
+    assert failed(rec) == ["floor below ceiling"]
+
+
+@pytest.mark.parametrize("floor", [float("nan"), float("-inf"), "-4.7"])
+def test_v03_floor_that_is_not_a_number_is_rejected(floor):
+    assert failed(tampered(NNQS_V03, ground_state_floor=floor)) == ["floor below ceiling"]
+
+
+@pytest.mark.parametrize("stated", [True, None])
+def test_v03_floor_not_stated_as_unconditional_is_rejected(stated):
+    assert failed(tampered(NNQS_V03, floor_is_conditional=stated)) == ["floor stated as unconditional"]
+
+
+@pytest.mark.parametrize("changes", [
+    {"floor_method": "weinstein"},
+    {"floor_method": "temple"},
+    {"floor_method": None},
+    {"floor_method": "anderson"},
+    {"floor_method": "anderson", "floor_groups": 0, "floor_group_spins": 15},
+    {"floor_method": "anderson", "floor_groups": 24, "floor_group_spins": "15"},
+    {"floor_groups": 24, "floor_group_spins": 15},
+], ids=["weinstein", "temple", "unnamed", "groups-missing", "no-groups", "spins-not-a-number", "whole-with-groups"])
+def test_v03_floor_method_must_be_one_of_its_own_and_complete(changes):
+    assert failed(tampered(NNQS_V03, **changes)) == ["floor method"]
+
+
+def test_v03_method_named_without_a_floor_is_rejected():
+    assert failed(tampered(NNQS_V03, ground_state_floor=None)) == ["floor method"]
+
+
+@pytest.mark.parametrize("method", ["exact_diagonalization", "anderson"])
+def test_a_v02_record_cannot_borrow_the_v03_methods(method):
+    """Relabelling is the easy forgery: a floor read from the run, presented as
+    one that holds whatever the run did."""
+    assert "floor method" in failed(tampered(NNQS, floor_method=method, floor_is_conditional=False))
+    assert "floor stated as conditional" in failed(tampered(NNQS, floor_method=method, floor_is_conditional=False))
+    assert "floor method" in failed(tampered(NNQS, protocol="ZCC-Estimate-v0.3"))
+
+
+# ------------------------------------------- zero-noise extrapolation (ZCC-Estimate-v0.2, v0.3)
+
+@pytest.mark.parametrize("zne", [ZNE, ZNE_V03], ids=["v0.2", "v0.3"])
+def test_estimate_marked_certified_is_rejected(zne):
+    assert "estimate does not claim to be certified" in failed(tampered(zne, certified=True))
+
+
+@pytest.mark.parametrize("zne", [ZNE, ZNE_V03], ids=["v0.2", "v0.3"])
+def test_estimate_uncertainty_not_at_one_sigma_is_rejected(zne):
+    assert "uncertainty stated at one sigma" in failed(tampered(zne, sigma_level=2))
+
+
+@pytest.mark.parametrize("zne", [ZNE, ZNE_V03], ids=["v0.2", "v0.3"])
+def test_negative_uncertainty_is_rejected(zne):
+    assert "uncertainty is not negative" in failed(tampered(zne, error_bound=-0.05))
 
 
 # ------------------------------------------------------------ photonic hardware
