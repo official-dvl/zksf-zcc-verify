@@ -1,4 +1,4 @@
-"""Independent checker for ZKSF certificates: ZCC-v0.1, ZHF-v0.1, ZCC-Estimate-v0.1/v0.2 and ZQEC-v0.1.
+"""Independent checker for ZKSF certificates: ZCC-v0.1, ZHF-v0.1, ZCC-Estimate-v0.1 to v0.3 and ZQEC-v0.1.
 
     from zcc_verify import fetch, verify
     print(verify(fetch("fe529e21d7404ff3")))
@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from statistics import NormalDist
 
-__version__ = "0.2.2"
+__version__ = "0.3.0"
 
 DEFAULT_BASE_URL = "https://api.zksf.org"
 
@@ -43,8 +43,10 @@ DEFAULT_BASE_URL = "https://api.zksf.org"
 # knows nothing about, and silently passing it would be the wrong answer.
 # 0.2.0 adds ZCC-Estimate-v0.2 (neural ground states and zero-noise
 # extrapolation) and ZQEC-v0.1 (error correction), both of which the platform
-# was already issuing.
-KNOWN_PROTOCOLS = {"ZCC-v0.1", "ZHF-v0.1", "ZCC-Estimate-v0.1", "ZCC-Estimate-v0.2", "ZQEC-v0.1"}
+# was already issuing. 0.3.0 adds ZCC-Estimate-v0.3, whose neural certificates
+# take their floor from the Hamiltonian instead of from the run.
+KNOWN_PROTOCOLS = {"ZCC-v0.1", "ZHF-v0.1", "ZCC-Estimate-v0.1", "ZCC-Estimate-v0.2",
+                   "ZCC-Estimate-v0.3", "ZQEC-v0.1"}
 
 #: Outcome labels: bitstrings, with a space between classical registers when a
 #: circuit has more than one ("1000110 1000010"), the empty string when a circuit
@@ -56,8 +58,8 @@ _FOCK_RE = re.compile(r"\A\|\d+(,\d+)*>\Z")
 #: Two-sided 95%, as the platform uses for every interval it certifies.
 _Z95 = 1.959963984540054
 
-#: ZCC-Estimate-v0.2 widens the energy by this many standard errors before
-#: stating a bound (ZKSF backend/nnqs/bound.py, K_SIGMA).
+#: ZCC-Estimate widens a neural energy by this many standard errors before
+#: stating a bound, from v0.2 on (ZKSF backend/nnqs/bound.py, K_SIGMA).
 _K_SIGMA = 5.0
 
 REQUIRED_FIELDS = (
@@ -200,10 +202,10 @@ def verify(rec: dict) -> Report:
         _check_hardware(rec, add)
     elif protocol == "ZQEC-v0.1":
         _check_qec(rec, add)
-    elif protocol == "ZCC-Estimate-v0.2" and not rec.get("estimated"):
-        # Two kinds of run share v0.2: a zero-noise extrapolation, which marks
+    elif protocol in ("ZCC-Estimate-v0.2", "ZCC-Estimate-v0.3") and not rec.get("estimated"):
+        # Two kinds of run share these: a zero-noise extrapolation, which marks
         # itself estimated and is checked with the other estimates below, and
-        # a neural ground state, whose ceiling and floor are recomputed here.
+        # a neural ground state, whose ceiling and floor are checked here.
         _check_nnqs(rec, add)
     else:
         _check_simulation(rec, add)
@@ -503,9 +505,10 @@ def _check_qec(rec: dict, add) -> None:
 
 
 def _check_nnqs(rec: dict, add) -> None:
-    """ZCC-Estimate-v0.2: a variational energy with a ceiling and a floor on the true
-    ground energy. The ceiling is the energy widened by K_SIGMA standard errors; the
-    floor is Weinstein's or Temple's, both below the widened energy."""
+    """A variational energy with a ceiling and a floor on the true ground energy.
+    The ceiling is the energy widened by K_SIGMA standard errors. The floor of a
+    v0.2 record is Weinstein's or Temple's, both below the widened energy; that of a
+    v0.3 record comes from the Hamiltonian and has checks of its own."""
     energy, stderr = rec.get("energy"), rec.get("energy_stderr")
     ceiling, floor = rec.get("ground_state_ceiling"), rec.get("ground_state_floor")
     if ceiling is None and floor is None:
@@ -518,6 +521,9 @@ def _check_nnqs(rec: dict, add) -> None:
     good = isinstance(ceiling, (int, float)) and _close(float(ceiling), widened)
     add(Check("ceiling recomputed", PASS if good else FAIL,
               f"{energy:.6g} + {_K_SIGMA:g} x {stderr:.3g} = {widened:.6g}" + ("" if good else f", but {ceiling!r} is reported")))
+    if rec.get("protocol") == "ZCC-Estimate-v0.3":
+        _check_hamiltonian_floor(rec, add)
+        return
     if floor is None:
         add(Check("floor", SKIP, f"no floor ({rec.get('floor_method')!r})"))
         return
@@ -537,6 +543,31 @@ def _check_nnqs(rec: dict, add) -> None:
               f"{floor:.6g} <= {ceiling!r}"))
     add(Check("floor stated as conditional", PASS if rec.get("floor_is_conditional") is True else FAIL,
               repr(rec.get("floor_is_conditional"))))
+
+
+def _check_hamiltonian_floor(rec: dict, add) -> None:
+    """ZCC-Estimate-v0.3: the floor is worked out from the Hamiltonian, whatever the run
+    did, so it is stated as unconditional. The record names the Hamiltonian by its digest
+    and does not carry it, so the floor itself cannot be recomputed here."""
+    floor, ceiling, method = rec.get("ground_state_floor"), rec.get("ground_state_ceiling"), rec.get("floor_method")
+    groups = [rec.get("floor_groups"), rec.get("floor_group_spins")]
+    if floor is None:
+        add(Check("floor", SKIP, "none could be worked out") if method == "none"
+            else Check("floor method", FAIL, f"{method!r} is named, but no floor is reported"))
+        return
+    # The whole Hamiltonian solved numerically, or overlapping groups of its spins
+    # solved apart (Anderson's bound), which then says how many and how large.
+    good = (method == "exact_diagonalization" and groups == [None, None]) or (
+        method == "anderson" and all(type(g) is int and g > 0 for g in groups))
+    add(Check("floor method", PASS if good else FAIL,
+              method + (f", {groups[0]} groups of at most {groups[1]} spins" if method == "anderson" else "") if good
+              else f"unknown or incomplete: {method!r}, groups {groups[0]!r}, spins {groups[1]!r}"))
+    numbers = all(isinstance(x, (int, float)) and math.isfinite(x) for x in (floor, ceiling))
+    add(Check("floor below ceiling", PASS if numbers and floor <= ceiling else FAIL,
+              f"{floor:.6g} <= {ceiling:.6g}" if numbers else f"floor {floor!r}, ceiling {ceiling!r}"))
+    add(Check("floor stated as unconditional", PASS if rec.get("floor_is_conditional") is False else FAIL,
+              f"conditional: {rec.get('floor_is_conditional')!r}"))
+    add(Check("floor recomputed", SKIP, "needs the Hamiltonian, which the record names by its digest only"))
 
 
 def _check_converged(rec: dict, add, threshold: float) -> None:
@@ -566,7 +597,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="zcc-verify",
         description=(
-            "Check a ZKSF certificate (ZCC-v0.1, ZHF-v0.1, ZCC-Estimate-v0.1/v0.2, "
+            "Check a ZKSF certificate (ZCC-v0.1, ZHF-v0.1, ZCC-Estimate-v0.1 to v0.3, "
             "ZQEC-v0.1) for internal consistency."
         ),
         epilog=(
