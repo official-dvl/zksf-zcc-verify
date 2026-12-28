@@ -8,7 +8,7 @@
 [![Quantum computing mobile app on Google Play](https://img.shields.io/badge/Mobile_app-Google_Play-34A853?logo=googleplay&logoColor=white)](https://play.google.com/store/apps/details?id=com.quantumcomputing.app)
 
 Independent consistency checker for ZKSF certificates: **ZCC-v0.1** and **ZHF-v0.1**
-accuracy certificates, **ZCC-Estimate-v0.1/v0.2** estimates and **ZQEC-v0.1**
+accuracy certificates, **ZCC-Estimate-v0.1 to v0.3** estimates and **ZQEC-v0.1**
 error-correction certificates.
 
 No dependencies. Python 3.10+.
@@ -67,6 +67,7 @@ certificate itself reports, and requires the two to agree:
 | Hardware (ZHF-v0.1) | Hellinger fidelity vs. the exact ideal | within `[0, 1]`, or explicitly declined |
 | Photonic hardware (ZHF-v0.1) | shots that detected every photon | the coincidence share, `events / shots` to six places |
 | Neural ground state (ZCC-Estimate-v0.2) | energy `E`, its standard error and variance | ceiling `E + 5 * stderr`; floor at or below `E - 5 * stderr - sqrt(variance)` (Weinstein) or `E - 5 * stderr` (Temple), and stated as conditional |
+| Neural ground state (ZCC-Estimate-v0.3) | energy `E` and its standard error | ceiling `E + 5 * stderr`; floor at or below the ceiling, with the way it was worked out from the Hamiltonian, and stated as unconditional |
 | Zero-noise extrapolation (ZCC-Estimate) | extrapolated value and its uncertainty | no bound to recompute: marked uncertified, uncertainty at one sigma and not negative |
 | Error correction (ZQEC-v0.1) | failures and shots at each code distance | each rate's Wilson 95% interval; the least-squares suppression factor and prefactor; its joint 95% range |
 
@@ -84,6 +85,10 @@ tensor-network certificate, and the coefficient mass in a Pauli one, are produce
 whoever ran the simulation. No arithmetic on the record can confirm that the number
 reported is the number that was measured. The same holds for the failure counts in an
 error-correction certificate and the energy in a neural one.
+
+**It does not recompute a v0.3 floor.** That floor comes from the Hamiltonian, which the
+certificate names by its SHA-256 digest and does not carry. Whoever holds the Hamiltonian
+can work the floor out again.
 
 Verifying a certificate is not the same as trusting the issuer. What it gives you is
 narrower and still worth having: the claim is well formed, self-consistent, and stated
@@ -107,7 +112,7 @@ source, including a local file or a different issuer, can be checked:
 zcc-verify ./certificate.json
 ```
 
-Live certificates to try, one for every kind of statement the four protocols make:
+Live certificates to try, at least one from each of the four protocols:
 
 | Certificate | Protocol | Run |
 |---|---|---|
@@ -143,7 +148,7 @@ these accuracy statements to every approximate result.
 - **Python SDK** — [`qsim-sdk`](https://pypi.org/project/qsim-sdk/) on PyPI, source at
   [official-dvl/zksf](https://github.com/official-dvl/zksf), DOI
   [10.5281/zenodo.21836619](https://doi.org/10.5281/zenodo.21836619). Accepts Qiskit
-  circuits directly, and Cirq, PennyLane, pyQuil or Braket circuits via an optional
+  and PennyLane circuits directly, and Cirq, pyQuil or Braket circuits via an optional
   transpiler.
 - **Try it without an account** — the
   [Colab quickstart](https://colab.research.google.com/github/official-dvl/zksf/blob/main/examples/quickstart.ipynb)

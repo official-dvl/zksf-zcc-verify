@@ -1,7 +1,7 @@
 [project]
 name = "zcc-verify"
-version = "0.2.2"
-description = "Independent consistency checker for ZKSF quantum certificates: ZCC-v0.1, ZHF-v0.1, ZCC-Estimate-v0.1/v0.2 and ZQEC-v0.1"
+version = "0.3.0"
+description = "Independent consistency checker for ZKSF quantum certificates: ZCC-v0.1, ZHF-v0.1, ZCC-Estimate-v0.1 to v0.3 and ZQEC-v0.1"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
